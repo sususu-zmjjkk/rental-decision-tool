@@ -1,9 +1,14 @@
 # app.py
 """
 信息渠道、隐形交易成本对高校应届毕业生租房决策偏差的影响研究
-轻量化决策评估工具 v1.2
-开题报告对应模块：模块一渠道可信度评分卡｜模块二首年隐性成本计算器｜模块三决策偏差自查
-新增：Part IV 自动汇总综合评估报告；各模块底部一键跳转下一步
+轻量化决策评估工具 v1.5 修复radio元组报错 + 对比累加bug
+更新：
+1. 修复 radio 返回元组导致的 TypeError
+2. 增加【评估新房源】按钮，清空当前评估缓存，对比列表保留
+3. 加入对比使用回调 + rerun，保证稳定追加
+4. Part I 开头录入房源昵称，贯穿整套评估流程
+5. Part 2 通勤改造：不再手动填折算金额，区分通勤车费(计入成本)、通勤时长(单独展示参考)
+6. 保留各模块底部下一步跳转按钮
 运行命令: python -m streamlit run app.py
 """
 import streamlit as st
@@ -24,36 +29,50 @@ P1 = "⭐Part I｜渠道与房源可信度评分卡"
 P2 = "💰Part II｜首年隐性成本计算器"
 P3 = "🧠Part III｜决策偏差自查"
 P4 = "📄 Part IV｜自动生成房源综合评估报告"
+P_COMPARE = "⚖️房源对比"
 P5 = "📤导出本次全部评估记录"
 P6 = "ℹ关于本研究工具"
 
-PAGES = [P_HOME, P1, P2, P3, P4, P5, P6]
+PAGES = [P_HOME, P1, P2, P3, P4, P_COMPARE, P5, P6]
 
-# 初始化session_state保存表单数据，页面切换不丢失
+# ===================== session_state 初始化 =====================
 if "score_card" not in st.session_state:
     st.session_state.score_card = {}
 if "cost_input" not in st.session_state:
     st.session_state.cost_input = {}
 if "bias_answer" not in st.session_state:
     st.session_state.bias_answer = {}
+if "house_name" not in st.session_state:
+    st.session_state.house_name = ""
+# 对比列表：只第一次初始化，永远不会自动清空！
+if "compare_list" not in st.session_state:
+    st.session_state.compare_list = []
 
-# ===================== 页面跳转工具 =====================
 if "menu_nav" not in st.session_state:
     st.session_state.menu_nav = P_HOME
 
+# ===================== 工具函数 =====================
 def goto(page):
-    """切换页面（在 on_click 回调里执行，不能在 widget 实例化后直接赋值）"""
     st.session_state.menu_nav = page
 
 def next_step_button(target_page, label, note=None):
-    """页面底部的一键跳转按钮"""
     st.write("")
     st.divider()
     if note:
         st.caption(note)
     st.button(label, on_click=goto, args=(target_page,))
 
-# ===================== 工具函数：渠道可信度评分卡 =====================
+def add_house_to_compare(house_data):
+    st.session_state.compare_list.append(house_data)
+
+def start_new_house():
+    # 只清空当前正在评估的房源数据，对比列表不动！
+    st.session_state.score_card = {}
+    st.session_state.cost_input = {}
+    st.session_state.bias_answer = {}
+    st.session_state.house_name = ""
+
+# ===================== 评分卡配置 =====================
 SCORE_ITEMS = [
     {"id":"s1","name":"发布主体资质是否完整披露(房东/中介/二房东身份)","weight":2},
     {"id":"s2","name":"挂牌标价是否明确，无模糊“价格面议”","weight":2},
@@ -73,20 +92,16 @@ SCORE_ITEMS = [
 ]
 
 def calc_channel_score(item_dict):
-    """计算渠道可信度0‑100总分，每项0/1/2分"""
     total_weight = sum(x["weight"] for x in SCORE_ITEMS)
     obtain = 0
-    for item in SCORE_ITEMS:
-        val = item_dict.get(item["id"], (None, 0))
-        obtain += val[1]
-
+    for k, val in item_dict.items():
+        obtain += val
     score = (obtain / total_weight)*100
     return round(score,1), obtain
 
-
-# ===================== 主页面导航 =====================
+# ===================== 主导航 =====================
 menu = st.sidebar.radio(
-    "📋 工具导航（三大模块）",
+    "📋 工具导航（三大模块+对比）",
     PAGES,
     key="menu_nav"
 )
@@ -98,67 +113,77 @@ if menu == P_HOME:
 > 课题：**信息渠道、隐形交易成本对高校应届毕业生租房决策偏差的影响研究‑附轻量化决策评估工具**
 > 本工具为研究原型，**不做房源展示，不参与交易撮合，无商业利益**
 
-### ✨四大核心能力
-1. ⭐**渠道可信度评分卡**：评估当前房源渠道信息失真风险，输出0‑100信任得分
-2. 💰**首年隐性成本计算器**：把中介费、押金占用价值、通勤、违约风险全部计入，算出真实年租房总支出，支持多套房源横向对比
-3. 🧠**决策偏差自查**：检测低价锚定、时间压力、长约现状偏差，签约前风险红线提醒
-4. 📄**自动综合评估报告**：汇总前面三项结果，生成一份直观可读的综合判断报告
-
-> 🛡隐私说明：**全部计算在你的浏览器本地完成**，除非你主动点导出，你的填写内容不会上传服务器；
-> 研究仅可收集脱敏、无个人身份的选项统计数据。
-
-#### 🕒适配应届生租房决策4个时间触点
-- ✅找房前：设定真实预算区间
-- ✅看房中：核验房源渠道可信度（模块一）
-- ✅签约前：核算完整真实成本 + 决策偏差自检（模块二+三）
-- ✅生成综合报告，辅助对比与决策
+### ✨核心能力
+1. ⭐**渠道可信度评分卡**：评估房源渠道信息失真风险，输出信任得分
+2. 💰**首年隐性成本计算器**：核算货币类隐性支出；通勤时长单独展示作为生活参考
+3. 🧠**决策偏差自查**：检测低价锚定、时间压力、长约风险
+4. 📄**综合评估报告**：汇总结果
+5. ⚖️**房源对比**：多套房源横向对比筛选
+> 🛡隐私说明：全部计算本地完成，主动导出才会保存记录
 """)
     next_step_button(P1, "👉 开始评估：进入 Part I 渠道可信度评分卡")
 
 # ----------------模块一：渠道可信度评分卡----------------
 elif menu == P1:
     st.header("⭐Part I｜渠道与房源可信度评分卡")
-    st.markdown("15项客观核验清单，每项0分(不满足) /1分部分满足 /2分完全满足，输出0‑100信任分数")
-    user_score = {}
-    with st.form("score_form"):
-        for it in SCORE_ITEMS:
-            opt = st.radio(
-                f"{it['name']}",
-                options=[("0 不满足",0),("1 部分满足",1),("2 完全满足",2)],
-                horizontal=True,
-                key=it["id"]
-            )
-            user_score[it["id"]] = opt
-        submitted = st.form_submit_button("✅计算可信度得分")
+    # 新增：新开一套房源按钮
+    if st.button("🆕 评估一套新房源（清空当前草稿，对比列表保留）"):
+        start_new_house()
+        st.success("已清空当前草稿，可以录入下一套房源！")
+        st.rerun()
 
-    if submitted:
-        st.session_state.score_card = user_score
-        final_score, get_point = calc_channel_score(user_score)
-        st.divider()
-        st.subheader(f"房源渠道信任综合得分：**{final_score} /100**")
-        if final_score >=70:
-            st.success(f"✅风险较低，可以继续审慎谈判，得分依据：共拿到 {get_point}/30 分项分值")
-        elif 40 <= final_score <70:
-            st.warning(f"⚠中等风险，强烈建议逐项复核问题项，拿到 {get_point}/30")
+    st.subheader("第一步：给这套房源起个名称（后续对比会用到）")
+    name_input = st.text_input("房源名称", value=st.session_state.house_name, placeholder="例：房源A｜财大东门")
+    if st.button("✅确认房源名称"):
+        st.session_state.house_name = name_input.strip()
+        if not st.session_state.house_name:
+            st.warning("房源名称不能为空！")
         else:
-            st.error(f"🔴高风险！强烈建议更换房源/渠道，拿到 {get_point}/30")
+            st.success(f"已记录房源：{st.session_state.house_name}")
 
-        st.markdown("#### 📝得分口径说明")
-        st.caption("本评分来自开题报告15项核验清单；分数越高代表渠道信息失真、隐性收费风险越低；本评分仅作为决策参考，不构成法律担保。")
+    if st.session_state.house_name:
+        st.markdown("15项客观核验清单，每项0分(不满足) /1分部分满足 /2分完全满足，输出0‑100信任分数")
+        user_score = {}
+        with st.form("score_form"):
+            for it in SCORE_ITEMS:
+                opt_tuple = st.radio(
+                    f"{it['name']}",
+                    options=[("0 不满足",0),("1 部分满足",1),("2 完全满足",2)],
+                    horizontal=True,
+                    key=it["id"]
+                )
+                score_val = opt_tuple[1]
+                user_score[it["id"]] = score_val
+            submitted = st.form_submit_button("✅计算可信度得分")
 
-    next_step_button(
-        P2,
-        "👉 下一步：进入 Part II 首年隐性成本计算器",
-        "提示：建议先点「✅计算可信度得分」保存本页评分，再进行下一步。"
-    )
+        if submitted:
+            st.session_state.score_card = user_score
+            final_score, get_point = calc_channel_score(user_score)
+            st.divider()
+            st.subheader(f"房源渠道信任综合得分：**{final_score} /100**")
+            if final_score >=70:
+                st.success(f"✅风险较低，可以继续审慎谈判，得分依据：共拿到 {get_point}/30 分项分值")
+            elif 40 <= final_score <70:
+                st.warning(f"⚠中等风险，强烈建议逐项复核问题项，拿到 {get_point}/30")
+            else:
+                st.error(f"🔴高风险！强烈建议更换房源/渠道，拿到 {get_point}/30")
+            st.caption("本评分仅作为决策参考，不构成法律担保。")
+
+        next_step_button(
+            P2,
+            "👉 下一步：进入 Part II 首年隐性成本计算器",
+            "提示：建议先提交计算得分保存结果。"
+        )
+    else:
+        st.info("请先填写并确认房源名称，再开始评分！")
 
 # ----------------模块二：首年隐性成本计算器----------------
 elif menu == P2:
     st.header("💰Part II｜首年隐性成本计算器")
     st.markdown("""
-> 计算口径（开题报告七项成本）：
-> 1.名义月租金｜2.押金资金占用时间价值｜3.中介费｜4.水电物业额外加价｜5.通勤时间折算成本｜6.搬家家具一次性支出｜7.提前退租违约风险敞口
-> 输出：首年全部真实总支出、真实支出 /名义租金倍数、月均摊成本；支持复制结果对比多套房源。
+> 说明：
+> ✅【计入金钱成本】租金、押金占用价值、中介费、水电加价、通勤交通费、搬家费、违约风险期望损失
+> ⏱【仅参考，不计入金钱】通勤时长，用来判断生活便利度
 """)
     with st.form("cost_calc_form"):
         col1,col2 = st.columns(2)
@@ -167,18 +192,25 @@ elif menu == P2:
             deposit_month = st.number_input("押金相当于几个月租金",min_value=0.0,value=1.0,step=0.5)
             agency_fee = st.number_input("中介费总金额（元，0代表无中介费）",min_value=0,value=1100)
             extra_util_month = st.number_input("每月水电物业加价（超出正常水平部分，元）",min_value=0,value=0)
+            commute_oneway_min = st.number_input("单程通勤时间（分钟）", min_value=0, value=30, step=5)
+            commute_oneway_fee = st.number_input("单程通勤交通费（元）", min_value=0, value=3, step=1)
+            commute_days = st.number_input("每月通勤天数", min_value=1, value=22, step=1)
         with col2:
-            commute_month_cost = st.number_input("每月通勤折算经济成本(时间+交通，元)",min_value=0,value=300)
             move_furniture_cost = st.number_input("搬家+家具一次性支出（元）",min_value=0,value=600)
             risk_level = st.selectbox("提前退租风险档位","低｜中｜高".split("｜"))
             penalty_mult = st.number_input("提前解约违约金（几个月租金）",min_value=0.0,value=1.0)
         submit_cost = st.form_submit_button("🧮计算首年真实租房总成本")
 
     if submit_cost:
+        # 通勤相关
+        round_min = commute_oneway_min * 2
+        month_commute_hour = round_min * commute_days / 60
+        month_commute_fee = commute_oneway_fee * 2 * commute_days
+
         deposit_total = deposit_month * nominal_rent
         deposit_occupy_cost = deposit_total * 0.002
         util_year = extra_util_month *12
-        commute_year = commute_month_cost*12
+        commute_fee_year = month_commute_fee * 12
         nominal_year_rent = nominal_rent *12
         risk_map = {"低":0.1,"中":0.35,"高":0.6}
         prob = risk_map[risk_level]
@@ -188,7 +220,7 @@ elif menu == P2:
                            + deposit_occupy_cost
                            + agency_fee
                            + util_year
-                           + commute_year
+                           + commute_fee_year
                            + move_furniture_cost
                            + penalty_expect)
         multiple = round(total_real_cost / nominal_year_rent,2)
@@ -201,31 +233,34 @@ elif menu == P2:
             "押金占用机会成本":round(deposit_occupy_cost,2),
             "中介费":agency_fee,
             "年水电物业加价":util_year,
-            "年通勤折算成本":commute_year,
+            "年通勤交通费":commute_fee_year,
             "搬家家具一次性支出":move_furniture_cost,
             "退租风险期望损失":round(penalty_expect,2),
             "首年真实总支出":round(total_real_cost,2),
             "真实支出/名义租金倍数":multiple,
-            "月均摊真实成本":avg_month_real
+            "月均摊真实成本":avg_month_real,
+            "每月通勤总小时": round(month_commute_hour,2),
+            "每月通勤交通费":month_commute_fee
         }
         st.session_state.cost_input = cost_out
 
         st.divider()
         st.subheader("📊计算结果")
-        st.dataframe(pd.DataFrame.from_dict(cost_out,orient="index",columns=["金额(元)"]))
+        st.dataframe(pd.DataFrame.from_dict(cost_out,orient="index",columns=["金额/数值"]))
         st.info(f"""
 **核心结论**
 - 挂牌名义全年租金：{nominal_year_rent:.2f}元
-- ✨**首年全部真实总支出：{total_real_cost:.2f}元**
+- ✨**首年全部真实货币总支出：{total_real_cost:.2f}元**
 - 📈真实支出是名义租金的 {multiple} 倍
 - 📅每月实际摊下来成本约：{avg_month_real:.2f}元
+- ⏱每月通勤合计：{month_commute_hour:.2f} 小时
 > 提示：倍数>1.3说明隐形交易成本占比较高，签约前务必逐项核对收费！
 """)
 
     next_step_button(
         P3,
         "👉 下一步：进入 Part III 决策偏差自查",
-        "提示：建议先点「🧮计算首年真实租房总成本」保存本页结果，再进行下一步。"
+        "提示：建议先点「🧮计算首年真实租房总成本」保存本页结果。"
     )
 
 # ----------------模块三：决策偏差自查模块----------------
@@ -291,16 +326,10 @@ elif menu == P3:
         else:
             st.success("✅租期规划合理")
 
-        st.markdown("""
-> 💡行为助推提示：
-> 本自查工具来源于行为经济学“助推Nudge”思想；不会替你做决定，只是把隐藏风险显性化。
-> 全部红线项目打勾完成，再考虑签署租房合同。
-""")
-
     next_step_button(
         P4,
         "👉 下一步：生成 Part IV 房源综合评估报告",
-        "提示：建议先点「🔍获取偏差自查反馈」保存本页作答，再进行下一步。"
+        "提示：建议先点「🔍获取偏差自查反馈」保存本页作答。"
     )
 
 # ---------------- Part IV 自动综合报告 ----------------
@@ -309,14 +338,17 @@ elif menu == P4:
     score_dict = st.session_state.score_card
     cost_data = st.session_state.cost_input
     bias_ans = st.session_state.bias_answer
+    house_name = st.session_state.house_name
 
-    if not score_dict or not cost_data or not bias_ans:
-        st.warning("⚠ 请先依次完成：Part I渠道可信度评分、Part II隐性成本测算、Part III决策偏差自查，再来生成综合报告！")
+    if not score_dict or not cost_data or not bias_ans or not house_name:
+        st.warning("⚠ 请先依次完成：Part I渠道可信度评分、Part II隐性成本测算、Part III决策偏差自查，并填写房源昵称！")
     else:
         trust_score, _ = calc_channel_score(score_dict)
         total_cost = cost_data.get("首年真实总支出", 0)
         multiple = cost_data.get("真实支出/名义租金倍数", 0)
         monthly_avg = cost_data.get("月均摊真实成本", 0)
+        commute_h = cost_data.get("每月通勤总小时", 0)
+        commute_fee_m = cost_data.get("每月通勤交通费",0)
 
         if trust_score >= 70:
             trust_conclusion = "✅ 渠道风险较低，资质信息相对完善，可以继续沟通核验细节。"
@@ -352,14 +384,16 @@ elif menu == P4:
         if not risk_list:
             risk_list.append("✅ 暂未发现明显决策偏差风险，保持理性判断即可")
 
+        st.subheader(f"房源：{house_name}")
         st.subheader("一、渠道可信度评估")
         st.metric("渠道信任得分", f"{trust_score} / 100")
         st.write(trust_conclusion)
 
-        st.subheader("二、租房成本测算")
-        st.write(f"- 首年全部真实支出：{total_cost} 元")
+        st.subheader("二、租房成本与通勤情况")
+        st.write(f"- 首年全部真实货币支出：{total_cost} 元")
         st.write(f"- 实际支出为挂牌租金的 {multiple} 倍")
         st.write(f"- 折算每月综合成本：{monthly_avg} 元")
+        st.write(f"- 每月通勤时长：{commute_h} 小时｜每月通勤交通费：{commute_fee_m} 元")
         st.write(cost_conclusion)
 
         st.subheader("三、决策偏差风险筛查")
@@ -371,30 +405,71 @@ elif menu == P4:
         safe_flag = (trust_score >= 70) and (multiple <= 1.3) and all("✅" in x for x in risk_list)
         medium_flag = trust_score >= 40
         if safe_flag:
-            st.success("综合判断：这套房源整体条件稳妥，确认合同细节后可以考虑承租。")
+            final_conclusion = "这套房源整体条件稳妥，确认合同细节后可以考虑承租。"
+            st.success("综合判断：" + final_conclusion)
         elif medium_flag:
-            st.warning("综合判断：存在部分风险点，核实清楚风险项之后再决定是否签约。")
+            final_conclusion = "存在部分风险点，核实清楚风险项之后再决定是否签约。"
+            st.warning("综合判断：" + final_conclusion)
         else:
-            st.error("综合判断：风险偏高，谨慎承租，优先考虑其他房源。")
+            final_conclusion = "风险偏高，谨慎承租，优先考虑其他房源。"
+            st.error("综合判断：" + final_conclusion)
         st.caption("提示：本报告仅为风险参考，不构成签约建议。")
 
+        # 组装对比条目
+        compare_item = {
+            "房源名称": house_name,
+            "渠道信任得分": trust_score,
+            "名义月租金": cost_data["名义月租金"],
+            "首年真实总支出": total_cost,
+            "月均摊成本": monthly_avg,
+            "每月通勤小时": commute_h,
+            "每月通勤交通费": commute_fee_m,
+            "隐性成本倍数": multiple,
+            "风险条数": len(risk_list),
+            "综合结论": final_conclusion
+        }
+        # 回调追加
+        st.button(
+            "📥 将【"+house_name+"】加入房源对比清单",
+            on_click=add_house_to_compare,
+            args=(compare_item,)
+        )
+        st.info(f"当前对比清单一共有 {len(st.session_state.compare_list)} 套房源")
+
     next_step_button(
-        P5,
-        "👉 下一步：导出本次评估记录（JSON 存档）",
-        "提示：报告需在 Part I/II/III 全部完成后才会显示完整内容。"
+        P_COMPARE,
+        "👉 下一步：进入房源对比页面",
+        "提示：先确认是否把这套房源加入对比清单。"
     )
+
+# ---------------- 房源对比页面 ----------------
+elif menu == P_COMPARE:
+    st.header("⚖️房源对比")
+    if len(st.session_state.compare_list) == 0:
+        st.info("对比清单是空的！先完成一套房源全部评估，在 Part IV 加入对比。")
+    else:
+        df_compare = pd.DataFrame(st.session_state.compare_list)
+        st.dataframe(df_compare, use_container_width=True)
+        st.subheader("💡筛选参考思路")
+        st.markdown("优先兼顾：渠道得分高、首年总支出低、通勤负担小、风险提示少")
+        if st.button("🗑️清空全部对比列表"):
+            st.session_state.compare_list = []
+            st.rerun()
+    next_step_button(P5, "👉 下一步：导出本次评估记录")
 
 # ----------------导出脱敏评估记录----------------
 elif menu == P5:
     st.header("📤导出本次会话评估记录（无个人身份信息）")
     st.markdown("""
-    下载的 JSON 为底层存档，用于多房源对比与课题数据留存。
-    想要直观可读结论，请切换到【📄 Part IV｜自动生成房源综合评估报告】页面查看汇总报告。
+    下载的 JSON 为底层存档，包含当前房源评估数据 + 房源对比清单。
+    想要直观可读结论，请切换到【📄 Part IV｜自动生成房源综合评估报告】。
     """)
     out_data = {
+        "当前评估房源名称": st.session_state.house_name,
         "模块一渠道评分卡填写":st.session_state.score_card,
         "模块二隐性成本计算结果":st.session_state.cost_input,
-        "模块三决策偏差作答":st.session_state.bias_answer
+        "模块三决策偏差作答":st.session_state.bias_answer,
+        "房源对比列表": st.session_state.compare_list
     }
     json_str = json.dumps(out_data,ensure_ascii=False,indent=2)
     buffer = StringIO(json_str)
@@ -404,30 +479,25 @@ elif menu == P5:
         file_name="租房评估记录_脱敏.json",
         mime="application/json"
     )
-    st.markdown("""
-> ⚠重要提醒：下载的文件仅保存在你的电脑，**不会上传服务器**；
-> 本导出用于你个人对比多套房源，也支持课题预调研工具信效度测试。
-""")
 
 # ----------------关于研究----------------
 elif menu == P6:
     st.header("ℹ关于本原型工具")
     st.markdown("""
 **课题题目**：信息渠道、隐形交易成本对高校应届毕业生租房决策偏差的影响研究‑附轻量化决策评估工具
-> 西南财经大学 数据分析与可视化个人项目 李梓冉 42512084
+> 西南财经大学 数据分析与可视化个人项目
 
 ### 📖工具对应开题报告设计
-1. 模块一：渠道可信度评分卡｜15项核验清单，对应报告3‑2‑1；评估指标E1重测信度
-2. 模块二：首年隐性成本七分项计算器｜对应报告3‑2‑2；评估指标E2填报完整率
-3. 模块三：决策偏差自查模块｜锚定、时间压力、现状偏差，助推干预，对应报告3‑2‑3；评估指标E3有用性感知
-4. 模块四：自动综合评估报告｜汇总三项结果，面向使用者输出直观决策结论
+1. 模块一：渠道可信度评分卡｜15项核验清单
+2. 模块二：首年隐性成本计算器｜区分货币成本 + 通勤时长参考
+3. 模块三：决策偏差自查模块｜锚定、时间压力、现状偏差
+4. 模块四：自动综合评估报告｜汇总三项结果
+5. 新增：房源对比页面，支持多套横向筛选
 
 ### 🔒设计约束
 - ❌不抓取任何外部房源数据，规避爬虫合规风险
 - ❌不做房源撮合，无商业合作，保持中立
-- ✅优先本地计算；服务端仅可接收完全脱敏的统计选项用于课题研究，不会采集身份证、姓名、手机号等隐私
-- ✅全部计算规则透明可复核，评分规则文档可复现，不使用黑盒机器学习
-
-### 📎参考文献
-Coase交易成本理论；Simon有限理性；Tversky&Kahneman启发与偏差；Thaler Nudge助推理论；Nielsen可用性工程；住房租赁条例2025；个人信息保护法。
+- ✅全部计算规则透明可复核
 """)
+
+
