@@ -1,9 +1,10 @@
 # app.py
 """
 信息渠道、隐形交易成本对高校应届毕业生租房决策偏差的影响研究
-轻量化决策评估工具 v1.0
+轻量化决策评估工具 v1.1
 开题报告对应模块：模块一渠道可信度评分卡｜模块二首年隐性成本计算器｜模块三决策偏差自查
-运行命令: streamlit run app.py
+新增：Part IV 自动汇总综合评估报告
+运行命令: python -m streamlit run app.py
 """
 import streamlit as st
 import pandas as pd
@@ -50,19 +51,21 @@ def calc_channel_score(item_dict):
     total_weight = sum(x["weight"] for x in SCORE_ITEMS)
     obtain = 0
     for item in SCORE_ITEMS:
-        val = item_dict.get(item["id"],0)
-        obtain += int(val)
+        val = item_dict.get(item["id"], (None, 0))
+        obtain += val[1]
+
     score = (obtain / total_weight)*100
     return round(score,1), obtain
 
 
 # ===================== 主页面导航 =====================
 menu = st.sidebar.radio(
-    "📋 工具导航（开题报告三大模块）",
+    "📋 工具导航（三大模块）",
     ["🏠 首页说明",
      "⭐Part I｜渠道与房源可信度评分卡",
      "💰Part II｜首年隐性成本计算器",
      "🧠Part III｜决策偏差自查",
+     "📄 Part IV｜自动生成房源综合评估报告",
      "📤导出本次全部评估记录",
      "ℹ关于本研究工具"]
 )
@@ -74,10 +77,11 @@ if menu == "🏠 首页说明":
 > 课题：**信息渠道、隐形交易成本对高校应届毕业生租房决策偏差的影响研究‑附轻量化决策评估工具**
 > 本工具为研究原型，**不做房源展示，不参与交易撮合，无商业利益**
 
-### ✨三大核心能力
+### ✨四大核心能力
 1. ⭐**渠道可信度评分卡**：评估当前房源渠道信息失真风险，输出0‑100信任得分
 2. 💰**首年隐性成本计算器**：把中介费、押金占用价值、通勤、违约风险全部计入，算出真实年租房总支出，支持多套房源横向对比
 3. 🧠**决策偏差自查**：检测低价锚定、时间压力、长约现状偏差，签约前风险红线提醒
+4. 📄**自动综合评估报告**：汇总前面三项结果，生成一份直观可读的综合判断报告
 
 > 🛡隐私说明：**全部计算在你的浏览器本地完成**，除非你主动点导出，你的填写内容不会上传服务器；
 > 研究仅可收集脱敏、无个人身份的选项统计数据。
@@ -86,7 +90,7 @@ if menu == "🏠 首页说明":
 - ✅找房前：设定真实预算区间
 - ✅看房中：核验房源渠道可信度（模块一）
 - ✅签约前：核算完整真实成本 + 决策偏差自检（模块二+三）
-- ✅签约后：退租风险提示
+- ✅生成综合报告，辅助对比与决策
 """)
 
 # ----------------模块一：渠道可信度评分卡----------------
@@ -102,7 +106,7 @@ elif menu == "⭐Part I｜渠道与房源可信度评分卡":
                 horizontal=True,
                 key=it["id"]
             )
-            user_score[it["id"]] = opt[1]
+            user_score[it["id"]] = opt
         submitted = st.form_submit_button("✅计算可信度得分")
 
     if submitted:
@@ -266,9 +270,91 @@ elif menu == "🧠Part III｜决策偏差自查":
 > 全部红线项目打勾完成，再考虑签署租房合同。
 """)
 
+# ---------------- Part IV 自动综合报告 ----------------
+elif menu == "📄 Part IV｜自动生成房源综合评估报告":
+    st.header("📄 Part IV｜房源综合评估报告（自动汇总）")
+    score_dict = st.session_state.score_card
+    cost_data = st.session_state.cost_input
+    bias_ans = st.session_state.bias_answer
+
+    if not score_dict or not cost_data or not bias_ans:
+        st.warning("⚠ 请先依次完成：Part I渠道可信度评分、Part II隐性成本测算、Part III决策偏差自查，再来生成综合报告！")
+    else:
+        trust_score, _ = calc_channel_score(score_dict)
+        total_cost = cost_data.get("首年真实总支出", 0)
+        multiple = cost_data.get("真实支出/名义租金倍数", 0)
+        monthly_avg = cost_data.get("月均摊真实成本", 0)
+
+        # 渠道结论
+        if trust_score >= 70:
+            trust_conclusion = "✅ 渠道风险较低，资质信息相对完善，可以继续沟通核验细节。"
+        elif trust_score >= 40:
+            trust_conclusion = "⚠ 渠道存在中等风险，务必逐条核对合同、资质、收费说明。"
+        else:
+            trust_conclusion = "🔴 渠道风险偏高，不建议承租，优先更换房源或中介。"
+
+        # 成本结论
+        if multiple > 1.3:
+            cost_conclusion = "⚠ 隐性成本占比较高，实际租房负担明显高于挂牌租金。"
+        else:
+            cost_conclusion = "✅ 隐性成本可控，挂牌租金和实际支出差距不大。"
+
+        # 偏差风险列表
+        risk_list = []
+        a1 = bias_ans.get("b1", "")
+        if a1 == "明显被低价锚定，预期被拉低":
+            risk_list.append("🔴 低价锚定风险：容易被低价吸引而忽略隐患")
+        elif a1 == "轻微有一点":
+            risk_list.append("⚠ 轻微低价锚定倾向，理性对比房源")
+
+        a2 = bias_ans.get("b2", "")
+        if a2 == "非常紧迫，需要仓促定下来":
+            risk_list.append("🔴 时间压力风险：仓促签约容易踩坑")
+        elif a2 == "有点赶但还能核验全部条款":
+            risk_list.append("⚠ 时间紧张，放慢节奏，逐项核验合同")
+
+        a3 = bias_ans.get("b3", "")
+        if a3 == "明显长于自己计划，担心后续违约":
+            risk_list.append("🔴 租期不匹配风险：提前退租违约金风险大")
+        elif a3 == "稍微长一点，可接受":
+            risk_list.append("⚠ 留意提前解约条款，确认违约金规则")
+
+        if not risk_list:
+            risk_list.append("✅ 暂未发现明显决策偏差风险，保持理性判断即可")
+
+        st.subheader("一、渠道可信度评估")
+        st.metric("渠道信任得分", f"{trust_score} / 100")
+        st.write(trust_conclusion)
+
+        st.subheader("二、租房成本测算")
+        st.write(f"- 首年全部真实支出：{total_cost} 元")
+        st.write(f"- 实际支出为挂牌租金的 {multiple} 倍")
+        st.write(f"- 折算每月综合成本：{monthly_avg} 元")
+        st.write(cost_conclusion)
+
+        st.subheader("三、决策偏差风险筛查")
+        for r in risk_list:
+            st.write(r)
+
+        st.divider()
+        st.subheader("📌 综合总评")
+        safe_flag = (trust_score >= 70) and (multiple <= 1.3) and all("✅" in x for x in risk_list)
+        medium_flag = trust_score >= 40
+        if safe_flag:
+            st.success("综合判断：这套房源整体条件稳妥，确认合同细节后可以考虑承租。")
+        elif medium_flag:
+            st.warning("综合判断：存在部分风险点，核实清楚风险项之后再决定是否签约。")
+        else:
+            st.error("综合判断：风险偏高，谨慎承租，优先考虑其他房源。")
+        st.caption("提示：本报告仅为风险参考，不构成签约建议。")
+
 # ----------------导出脱敏评估记录----------------
 elif menu == "📤导出本次全部评估记录":
     st.header("📤导出本次会话评估记录（无个人身份信息）")
+    st.markdown("""
+    下载的 JSON 为底层存档，用于多房源对比与课题数据留存。
+    想要直观可读结论，请切换到【📄 Part IV｜自动生成房源综合评估报告】页面查看汇总报告。
+    """)
     out_data = {
         "模块一渠道评分卡填写":st.session_state.score_card,
         "模块二隐性成本计算结果":st.session_state.cost_input,
@@ -298,6 +384,7 @@ elif menu == "ℹ关于本研究工具":
 1. 模块一：渠道可信度评分卡｜15项核验清单，对应报告3‑2‑1；评估指标E1重测信度
 2. 模块二：首年隐性成本七分项计算器｜对应报告3‑2‑2；评估指标E2填报完整率
 3. 模块三：决策偏差自查模块｜锚定、时间压力、现状偏差，助推干预，对应报告3‑2‑3；评估指标E3有用性感知
+4. 模块四：自动综合评估报告｜汇总三项结果，面向使用者输出直观决策结论
 
 ### 🔒设计约束
 - ❌不抓取任何外部房源数据，规避爬虫合规风险
