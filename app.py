@@ -101,7 +101,7 @@ def calc_channel_score(item_dict):
 
 # ===================== 主导航 =====================
 menu = st.sidebar.radio(
-    "📋 工具导航（三大模块+对比）",
+    "📋 工具导航（四大模块+对比）",
     PAGES,
     key="menu_nav"
 )
