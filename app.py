@@ -9,6 +9,7 @@
 4. Part I 开头录入房源昵称，贯穿整套评估流程
 5. Part 2 通勤改造：不再手动填折算金额，区分通勤车费(计入成本)、通勤时长(单独展示参考)
 6. 保留各模块底部下一步跳转按钮
+7. 修复综合总评 medium_flag 逻辑：高风险不再仅由信任分<40触发，任一🔴级偏差风险，或隐性成本倍数>1.3且存在⚠/🔴级偏差，均可触发高风险
 运行命令: python -m streamlit run app.py
 """
 import streamlit as st
@@ -403,16 +404,23 @@ elif menu == P4:
         st.divider()
         st.subheader("📌 综合总评")
         safe_flag = (trust_score >= 70) and (multiple <= 1.3) and all("✅" in x for x in risk_list)
-        medium_flag = trust_score >= 40
+        # 高风险触发条件：渠道信任分<40，或任一🔴级偏差风险，
+        # 或隐性成本倍数>1.3且同时出现⚠/🔴级偏差风险（不再只看信任分）
+        high_flag = (
+            (trust_score < 40)
+            or any("🔴" in x for x in risk_list)
+            or (multiple > 1.3 and any("⚠" in x for x in risk_list))
+        )
+        medium_flag = (not safe_flag) and (not high_flag)
         if safe_flag:
             final_conclusion = "这套房源整体条件稳妥，确认合同细节后可以考虑承租。"
             st.success("综合判断：" + final_conclusion)
+        elif high_flag:
+            final_conclusion = "风险偏高，谨慎承租，优先考虑其他房源。"
+            st.error("综合判断：" + final_conclusion)
         elif medium_flag:
             final_conclusion = "存在部分风险点，核实清楚风险项之后再决定是否签约。"
             st.warning("综合判断：" + final_conclusion)
-        else:
-            final_conclusion = "风险偏高，谨慎承租，优先考虑其他房源。"
-            st.error("综合判断：" + final_conclusion)
         st.caption("提示：本报告仅为风险参考，不构成签约建议。")
 
         # 组装对比条目
